@@ -73,12 +73,24 @@ describe("getVehiculosConDocumentosPorVencer", () => {
     await prisma.vehicle.update({ where: { id: inactivo.id }, data: { fechaVencimientoSoat: en(-5) } });
     expect(sinFechas.id).toBeTruthy();
     const dueno = await crearUsuario(Role.TRABAJADOR, { vehicleId: vencido.id, name: "Dueño Vencido" });
+    const duenoPorVencer = await crearUsuario(Role.TRABAJADOR, { vehicleId: porVencer.id, name: "Dueño Por Vencer" });
 
     const lista = await getVehiculosConDocumentosPorVencer(ahora);
 
     expect(lista.map((v) => v.placa)).toEqual(["VEN001", "POR001"]);
     expect(lista[0].alertas.map((a) => a.documento)).toEqual(["SOAT"]);
     expect(lista[0].conductor).toEqual({ id: dueno.id, name: "Dueño Vencido" });
-    expect(lista[1].conductor).toBeNull();
+    expect(lista[1].conductor).toEqual({ id: duenoPorVencer.id, name: "Dueño Por Vencer" });
+  });
+
+  it("ignora vehículos sin conductor asignado (p. ej. de un usuario eliminado)", async () => {
+    const ahora = new Date("2026-10-07T15:00:00Z");
+    const huerfano = await crearVehiculo({ placa: "HUE001" });
+    await prisma.vehicle.update({
+      where: { id: huerfano.id },
+      data: { fechaVencimientoSoat: new Date(ahora.getTime() - 2 * DIA) },
+    });
+
+    expect(await getVehiculosConDocumentosPorVencer(ahora)).toEqual([]);
   });
 });

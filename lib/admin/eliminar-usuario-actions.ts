@@ -23,10 +23,12 @@ const SUGERENCIA_DESACTIVAR = "o desactiva al usuario con el interruptor «Usuar
  *
  * Verificación y borrado van en UNA transacción; además las FK rechazan el
  * borrado (P2003) si algo aún referencia al usuario, y eso se informa igual
- * que un bloqueo. El vehículo asignado se conserva (la FK vive en `User`).
+ * que un bloqueo. El vehículo asignado (1:1) se borra con el usuario, salvo que
+ * tenga inspecciones (historial de otro trabajador): ahí se conserva desactivado
+ * para que no quede contando en las alertas de documentos.
  * La auditoría de OTROS usuarios sobre este (p. ej. CREAR_USUARIO) se conserva.
- * El objeto de la firma de la autorización de datos se borra del
- * almacenamiento DESPUÉS del commit y en el mejor esfuerzo.
+ * Los objetos de la firma de la autorización de datos y de la foto del vehículo
+ * borrado se eliminan del almacenamiento DESPUÉS del commit y en el mejor esfuerzo.
  * La redirección y el `revalidatePath` los hace la página que la invoca.
  */
 export async function eliminarUsuario(usuarioId: string): Promise<void> {
@@ -38,15 +40,16 @@ export async function eliminarUsuario(usuarioId: string): Promise<void> {
     throw new ErrorDeUsuario("No puedes eliminar tu propia cuenta.");
   }
 
-  let claveAutorizacion: string | null = null;
+  let clavesAlmacenamiento: string[] = [];
   try {
-    claveAutorizacion = await prisma.$transaction(async (tx) => {
+    clavesAlmacenamiento = await prisma.$transaction(async (tx) => {
       const usuario = await tx.user.findUnique({
         where: { id: usuarioId },
         select: {
           name: true,
           email: true,
           role: true,
+          vehicle: { select: { id: true, fotoS3Key: true, _count: { select: { inspections: true } } } },
           autorizacionDatos: { select: { firmaS3Key: true } },
           _count: {
             select: {
@@ -109,6 +112,19 @@ export async function eliminarUsuario(usuarioId: string): Promise<void> {
         data: { updatedById: null },
       });
       await tx.user.delete({ where: { id: usuarioId } });
+
+      // El vehículo es del usuario (1:1): se borra con él. Si tiene inspecciones
+      // (historial de otro trabajador) no se puede borrar: se desactiva.
+      const vehiculo = usuario.vehicle;
+      let resultadoVehiculo: "ELIMINADO" | "DESACTIVADO" | null = null;
+      if (vehiculo && vehiculo._count.inspections > 0) {
+        await tx.vehicle.update({ where: { id: vehiculo.id }, data: { activo: false } });
+        resultadoVehiculo = "DESACTIVADO";
+      } else if (vehiculo) {
+        await tx.vehicle.delete({ where: { id: vehiculo.id } });
+        resultadoVehiculo = "ELIMINADO";
+      }
+
       await tx.auditLog.create({
         data: {
           userId: session.user.id,
@@ -123,10 +139,13 @@ export async function eliminarUsuario(usuarioId: string): Promise<void> {
             habilitacionesEliminadas: habilitaciones.count,
             autorizacionDatosEliminada: autorizacion.count,
             ajustesDesvinculados: ajustes.count,
+            vehiculo: resultadoVehiculo,
           },
         },
       });
-      return usuario.autorizacionDatos?.firmaS3Key ?? null;
+      const claves: (string | null | undefined)[] = [usuario.autorizacionDatos?.firmaS3Key];
+      if (resultadoVehiculo === "ELIMINADO") claves.push(vehiculo?.fotoS3Key);
+      return claves.filter((clave): clave is string => Boolean(clave));
     });
   } catch (err) {
     // P2003: una FK aún referencia al usuario (fila creada entre la
@@ -139,11 +158,11 @@ export async function eliminarUsuario(usuarioId: string): Promise<void> {
     throw err;
   }
 
-  if (claveAutorizacion) {
+  for (const clave of clavesAlmacenamiento) {
     try {
-      await deleteObject(claveAutorizacion);
+      await deleteObject(clave);
     } catch (err) {
-      console.error(`[eliminarUsuario] No se pudo borrar el objeto ${claveAutorizacion}`, err);
+      console.error(`[eliminarUsuario] No se pudo borrar el objeto ${clave}`, err);
     }
   }
 }
