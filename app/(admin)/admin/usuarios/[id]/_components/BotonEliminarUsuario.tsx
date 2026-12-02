@@ -42,8 +42,8 @@ export function BotonEliminarUsuario({ action, nombre }: { action: () => Promise
   return (
     <form action={action} className="flex flex-col gap-2 rounded-lg bg-status-crit-soft p-3">
       <p className="text-sm font-medium text-status-crit-ink">
-        Esta acción elimina de forma permanente al usuario y sus propios registros: sesiones y auditoría, habilitaciones y
-        autorización de datos. No se puede deshacer. Nunca elimina inspecciones: si el usuario tiene inspecciones o firmas,
+        Esta acción elimina de forma permanente al usuario, su vehículo asignado y sus propios registros: sesiones y
+        auditoría, habilitaciones y autorización de datos. No se puede deshacer. Nunca elimina inspecciones: si el usuario tiene inspecciones o firmas,
         no se eliminará; desactívalo en su lugar.
       </p>
       <div className="flex gap-2">

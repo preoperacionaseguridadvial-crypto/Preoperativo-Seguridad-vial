@@ -30,7 +30,7 @@ export async function getResumenDelDia(ahora: Date = new Date()) {
 }
 
 /**
- * ADMINISTRADOR/SST: vehículos activos con SOAT o tecnomecánica vencidos o
+ * ADMINISTRADOR/SST: vehículos activos y con conductor, con SOAT o tecnomecánica vencidos o
  * por vencer (mismo umbral `DIAS_POR_VENCER` que la hoja de vida), con el
  * trabajador dueño para enlazar a su ficha. Los más urgentes primero.
  */
@@ -39,6 +39,9 @@ export async function getVehiculosConDocumentosPorVencer(ahora: Date = new Date(
   const vehiculos = await prisma.vehicle.findMany({
     where: {
       activo: true,
+      // Solo vehículos con trabajador dueño: uno huérfano (p. ej. de un usuario
+      // eliminado antes de que eliminarUsuario borrara el vehículo) no es responsabilidad de nadie.
+      conductor: { isNot: null },
       OR: [
         { fechaVencimientoSoat: { lte: limite } },
         { fechaVencimientoTecnicomecanica: { lte: limite } },

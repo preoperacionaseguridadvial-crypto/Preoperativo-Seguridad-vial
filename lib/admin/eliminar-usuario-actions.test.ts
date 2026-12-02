@@ -60,10 +60,12 @@ afterAll(async () => {
 });
 
 describe("eliminarUsuario", () => {
-  it("ADMINISTRADOR elimina un usuario sin historial, conserva su vehículo y deja auditoría", async () => {
+  it("ADMINISTRADOR elimina un usuario sin historial junto con su vehículo y deja auditoría", async () => {
     const vehiculo = await crearVehiculo();
+    await prisma.vehicle.update({ where: { id: vehiculo.id }, data: { fotoS3Key: "vehiculos/obj.jpg" } });
     const objetivo = await crearUsuario(Role.TRABAJADOR, { vehicleId: vehiculo.id, name: "Creado por error" });
-    const otro = await crearUsuario(Role.TRABAJADOR);
+    const otroVehiculo = await crearVehiculo();
+    const otro = await crearUsuario(Role.TRABAJADOR, { vehicleId: otroVehiculo.id });
     const admin = await crearUsuario(Role.ADMINISTRADOR);
     loginComo(admin);
 
@@ -71,7 +73,9 @@ describe("eliminarUsuario", () => {
 
     expect(await prisma.user.findUnique({ where: { id: objetivo.id } })).toBeNull();
     expect(await prisma.user.findUnique({ where: { id: otro.id } })).not.toBeNull();
-    expect(await prisma.vehicle.findUnique({ where: { id: vehiculo.id } })).not.toBeNull();
+    expect(await prisma.vehicle.findUnique({ where: { id: vehiculo.id } })).toBeNull();
+    expect(await prisma.vehicle.findUnique({ where: { id: otroVehiculo.id } })).not.toBeNull();
+    expect(mockDeleteObject).toHaveBeenCalledWith("vehiculos/obj.jpg");
 
     const auditoria = await prisma.auditLog.findMany({ where: { action: "ELIMINAR_USUARIO", entityId: objetivo.id } });
     expect(auditoria).toHaveLength(1);
@@ -166,7 +170,7 @@ describe("eliminarUsuario", () => {
     const ajuste = await prisma.appSetting.findUnique({ where: { clave: "k" } });
     expect(ajuste).not.toBeNull();
     expect(ajuste?.updatedById).toBeNull();
-    expect(await prisma.vehicle.findUnique({ where: { id: vehiculo.id } })).not.toBeNull();
+    expect(await prisma.vehicle.findUnique({ where: { id: vehiculo.id } })).toBeNull();
 
     // Lo de los demás, intacto.
     expect(await prisma.auditLog.count({ where: { userId: otro.id } })).toBe(1);
@@ -183,9 +187,39 @@ describe("eliminarUsuario", () => {
       habilitacionesEliminadas: 2,
       autorizacionDatosEliminada: 1,
       ajustesDesvinculados: 1,
+      vehiculo: "ELIMINADO",
     });
     expect(mockDeleteObject).toHaveBeenCalledTimes(1);
     expect(mockDeleteObject).toHaveBeenCalledWith("autorizaciones/obj.png");
+  });
+
+  it("si el vehículo tiene inspecciones (de otro trabajador) lo conserva pero lo desactiva", async () => {
+    const admin = await crearUsuario(Role.ADMINISTRADOR);
+    const vehiculo = await crearVehiculo();
+    await prisma.vehicle.update({ where: { id: vehiculo.id }, data: { fotoS3Key: "vehiculos/hist.jpg" } });
+    const objetivo = await crearUsuario(Role.TRABAJADOR, { vehicleId: vehiculo.id });
+    const anterior = await crearUsuario(Role.TRABAJADOR);
+    await prisma.inspection.create({
+      data: {
+        workerId: anterior.id,
+        conductorId: anterior.id,
+        vehicleId: vehiculo.id,
+        status: InspectionStatus.APROBADA,
+        puedeOperar: true,
+        completedAt: new Date(),
+      },
+    });
+    loginComo(admin);
+
+    await eliminarUsuario(objetivo.id);
+
+    expect(await prisma.user.findUnique({ where: { id: objetivo.id } })).toBeNull();
+    const conservado = await prisma.vehicle.findUnique({ where: { id: vehiculo.id } });
+    expect(conservado?.activo).toBe(false);
+    expect(await prisma.inspection.count({ where: { vehicleId: vehiculo.id } })).toBe(1);
+    expect(mockDeleteObject).not.toHaveBeenCalledWith("vehiculos/hist.jpg");
+    const auditoria = await prisma.auditLog.findFirst({ where: { action: "ELIMINAR_USUARIO", entityId: objetivo.id } });
+    expect(auditoria?.metadata).toMatchObject({ vehiculo: "DESACTIVADO" });
   });
 
   it("un fallo al borrar el objeto de almacenamiento no hace fallar la acción", async () => {
