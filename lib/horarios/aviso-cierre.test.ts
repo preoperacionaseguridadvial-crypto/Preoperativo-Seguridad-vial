@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { Sede } from "@/generated/prisma/enums";
 import { cierreDelAviso } from "@/lib/horarios/aviso-cierre";
 
 // Bogotá es UTC-5: 05:45 locales = 10:45 UTC; 06:30 = 11:30 UTC.
@@ -63,5 +64,28 @@ describe("cierreDelAviso", () => {
     });
     expect(resultado.cierre).toEqual(ahora);
     expect(resultado.hora).toEqual(ahora);
+  });
+});
+
+describe("cierreDelAviso por sede", () => {
+  it("OLEARIARI empezada a las 16:50 avisa a las 18:30 (23:30 UTC)", () => {
+    const resultado = cierreDelAviso({
+      startedAt: new Date("2026-10-20T21:50:00Z"),
+      ahora: new Date("2026-10-20T22:00:00Z"),
+      habilitacionHasta: null,
+      sede: Sede.OLEARIARI,
+    });
+    expect(resultado.cierre).toEqual(new Date("2026-10-20T23:30:00Z"));
+    expect(resultado.hora).toEqual(new Date("2026-10-20T23:30:00Z"));
+  });
+
+  it("sin sede, a las 17:00 ya está fuera de horario y avisa de inmediato", () => {
+    const ahora = new Date("2026-10-20T22:00:00Z");
+    const resultado = cierreDelAviso({
+      startedAt: new Date("2026-10-20T21:50:00Z"),
+      ahora,
+      habilitacionHasta: null,
+    });
+    expect(resultado.cierre).toEqual(ahora);
   });
 });

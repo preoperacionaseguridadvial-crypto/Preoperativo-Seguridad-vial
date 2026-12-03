@@ -194,7 +194,7 @@ export async function iniciarInspeccion(vehicleId: string) {
   // camino rápido, ya no es lo que evita el duplicado.
   const trabajadorId = session.user.id;
   const enProceso = await buscarEnProceso(trabajadorId, vehicleId);
-  if (enProceso && esReutilizable(enProceso.startedAt, ahora)) {
+  if (enProceso && esReutilizable(enProceso.startedAt, ahora, trabajador.sede)) {
     return enProceso;
   }
 

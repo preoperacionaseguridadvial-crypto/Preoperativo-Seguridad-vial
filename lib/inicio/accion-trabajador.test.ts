@@ -217,3 +217,23 @@ describe("estadoUltimaInspeccion", () => {
     expect(aviso?.detalle).toBe("Falta foto");
   });
 });
+
+describe("accionPrincipalTrabajador por sede (ventana de la tarde)", () => {
+  const tarde = new Date("2026-10-20T22:00:00Z"); // 17:00 Bogotá
+
+  it("OLEARIARI: una EN_PROCESO iniciada a las 16:50 se continúa", () => {
+    const accion = accionPrincipalTrabajador(
+      inspeccion(InspectionStatus.EN_PROCESO, { id: "olea", sede: Sede.OLEARIARI, startedAt: new Date("2026-10-20T21:50:00Z") }),
+      tarde,
+    );
+    expect(accion.estado).toBe("CONTINUAR");
+  });
+
+  it("OLEARIARI: una EN_PROCESO iniciada a las 16:40 es del turno anterior y se invita a iniciar", () => {
+    const accion = accionPrincipalTrabajador(
+      inspeccion(InspectionStatus.EN_PROCESO, { sede: Sede.OLEARIARI, startedAt: new Date("2026-10-20T21:40:00Z") }),
+      tarde,
+    );
+    expect(accion.estado).toBe("INICIAR");
+  });
+});

@@ -19,6 +19,7 @@ import {
   TipoHabilitacion,
   TipoVehiculo,
   RespuestaChecklist,
+  Sede,
 } from "@/generated/prisma/client";
 import {
   cancelarInspeccion,
@@ -386,5 +387,81 @@ describe("enviarInspeccion — horario", () => {
     expect(enviada.status).toBe("PENDIENTE_APROBACION");
     expect(enviada.enviadaFueraDeHorario).toBe(true);
     expect(enviada.habilitacionId).toBe(habilitacion.id);
+  });
+});
+
+// Oleariari: tarde ampliada 16:45–18:30 Bogotá = 21:45–23:30 UTC.
+describe("horario de la tarde — sede Oleariari", () => {
+  const A_LAS_1700 = new Date("2026-10-20T22:00:00Z");
+  const A_LAS_1830 = new Date("2026-10-20T23:30:00Z");
+
+  async function trabajadorDeSede(sede: Sede) {
+    const vehicle = await crearVehiculo({ tipoVehiculo: TipoVehiculo.MOTO });
+    const worker = await crearUsuario(Role.TRABAJADOR, { tipoVehiculo: TipoVehiculo.MOTO, vehicleId: vehicle.id, sede });
+    return { worker, vehicle };
+  }
+
+  it("OLEARIARI puede iniciar a las 17:00 y la inspección conserva la sede", async () => {
+    const { worker, vehicle } = await trabajadorDeSede(Sede.OLEARIARI);
+    loginComo(worker);
+    enHora(A_LAS_1700);
+
+    const inspection = await iniciarInspeccion(vehicle.id);
+
+    expect(inspection.sede).toBe(Sede.OLEARIARI);
+  });
+
+  it("BOGOTA no puede iniciar a las 17:00", async () => {
+    const { worker, vehicle } = await trabajadorDeSede(Sede.BOGOTA);
+    loginComo(worker);
+    enHora(A_LAS_1700);
+
+    await expect(iniciarInspeccion(vehicle.id)).rejects.toThrow(MSG_INICIO);
+  });
+
+  it("OLEARIARI no puede iniciar a las 18:30 exactas", async () => {
+    const { worker, vehicle } = await trabajadorDeSede(Sede.OLEARIARI);
+    loginComo(worker);
+    enHora(A_LAS_1830);
+
+    await expect(iniciarInspeccion(vehicle.id)).rejects.toThrow(MSG_INICIO);
+  });
+
+  it("reuso: OLEARIARI retoma a las 17:00 la iniciada a las 16:50 en vez de cancelarla", async () => {
+    const { worker, vehicle } = await trabajadorDeSede(Sede.OLEARIARI);
+    const inspection = await prisma.inspection.create({
+      data: {
+        workerId: worker.id,
+        conductorId: worker.id,
+        vehicleId: vehicle.id,
+        sede: Sede.OLEARIARI,
+        startedAt: new Date("2026-10-20T21:50:00Z"),
+      },
+    });
+    loginComo(worker);
+    enHora(A_LAS_1700);
+
+    const devuelta = await iniciarInspeccion(vehicle.id);
+
+    expect(devuelta.id).toBe(inspection.id);
+  });
+
+  it("continuar: OLEARIARI guarda a las 17:00 una iniciada a las 16:50 y se bloquea a las 18:30", async () => {
+    const { worker, vehicle } = await trabajadorDeSede(Sede.OLEARIARI);
+    const inspection = await prisma.inspection.create({
+      data: {
+        workerId: worker.id,
+        conductorId: worker.id,
+        vehicleId: vehicle.id,
+        sede: Sede.OLEARIARI,
+        startedAt: new Date("2026-10-20T21:50:00Z"),
+      },
+    });
+    loginComo(worker);
+    enHora(A_LAS_1700);
+    await expect(registrarKilometraje(inspection.id, { kilometraje: 100 })).resolves.not.toThrow();
+
+    enHora(A_LAS_1830);
+    await expect(registrarKilometraje(inspection.id, { kilometraje: 101 })).rejects.toThrow(MSG_CONTINUAR);
   });
 });

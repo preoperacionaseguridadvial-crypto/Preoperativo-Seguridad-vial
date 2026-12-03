@@ -39,6 +39,7 @@ export default async function InspeccionLayout({
     startedAt: inspection.startedAt,
     ahora,
     habilitacionHasta: habilitacion?.hasta ?? null,
+    sede: inspection.sede,
   });
 
   return (

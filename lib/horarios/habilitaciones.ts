@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
 import { logAudit } from "@/lib/audit";
-import { TipoHabilitacion } from "@/generated/prisma/client";
+import { TipoHabilitacion, type Sede } from "@/generated/prisma/client";
 import { ventanaActual, type Ventana } from "@/lib/horarios/ventanas";
 import { enVentanaAprobacion } from "@/lib/horarios/plazo-aprobacion";
 
@@ -12,6 +12,14 @@ import { enVentanaAprobacion } from "@/lib/horarios/plazo-aprobacion";
 
 export const MENSAJE_INICIO_FUERA_DE_HORARIO =
   "Fuera del horario de inspección (5:45 a 6:30 a. m. y 5:45 a 6:30 p. m.). Comuníquese con la Administradora SST para que lo habilite.";
+
+const MENSAJE_INICIO_FUERA_DE_HORARIO_OLEARIARI =
+  "Fuera del horario de inspección (5:45 a 6:30 a. m. y 4:45 a 6:30 p. m.). Comuníquese con la Administradora SST para que lo habilite.";
+
+/** Mensaje de inicio fuera de horario con las horas reales de la sede (sin sede o Bogotá, el de siempre). */
+export function mensajeInicioFueraDeHorario(sede?: Sede | null): string {
+  return sede === "OLEARIARI" ? MENSAJE_INICIO_FUERA_DE_HORARIO_OLEARIARI : MENSAJE_INICIO_FUERA_DE_HORARIO;
+}
 
 export const MENSAJE_APROBACION_FUERA_DE_PLAZO =
   "Solo puede aprobar o rechazar entre las 5:45 y las 8:00 a. m. o entre las 5:45 y las 8:00 p. m. Comuníquese con la Administradora de SST para habilitar la aprobación.";
@@ -78,17 +86,30 @@ async function bloquear(params: {
 // Predicados sin efectos (no lanzan ni auditan): la regla vive aquí una sola
 // vez y la usan tanto los `exigir*` como las pantallas que muestran el bloqueo.
 
-/** Decide si puede iniciar (o descartar) ahora: ventana abierta o habilitación RECORREDOR vigente. */
-export async function puedeIniciarInspeccion(trabajadorId: string, ahora: Date): Promise<boolean> {
-  if (ventanaActual(ahora) !== null) return true;
+/** Sede actual del trabajador (define su ventana de la tarde); `null` si no tiene o no existe. */
+async function sedeDelTrabajador(trabajadorId: string): Promise<Sede | null> {
+  const usuario = await prisma.user.findUnique({ where: { id: trabajadorId }, select: { sede: true } });
+  return usuario?.sede ?? null;
+}
+
+/**
+ * Decide si puede iniciar (o descartar) ahora: ventana abierta (según la sede
+ * del trabajador) o habilitación RECORREDOR vigente. `sede` solo se pasa si el
+ * llamador ya la conoce; si no, se consulta.
+ */
+export async function puedeIniciarInspeccion(trabajadorId: string, ahora: Date, sede?: Sede | null): Promise<boolean> {
+  const sedeTrabajador = sede === undefined ? await sedeDelTrabajador(trabajadorId) : sede;
+  if (ventanaActual(ahora, sedeTrabajador) !== null) return true;
   return (await habilitacionVigente(trabajadorId, TipoHabilitacion.RECORREDOR, ahora)) !== null;
 }
 
+// `sede` de la inspección es el snapshot de la sede del trabajador al iniciarla;
+// opcional: una inspección sin sede (legacy) usa las ventanas de siempre.
 async function evaluarContinuar(
-  inspection: { workerId: string; startedAt: Date },
+  inspection: { workerId: string; startedAt: Date; sede?: Sede | null },
   ahora: Date,
 ): Promise<{ permitido: boolean; habilitacionId: string | null }> {
-  if (iniciadaEnLaVentana(ventanaActual(ahora), inspection.startedAt)) {
+  if (iniciadaEnLaVentana(ventanaActual(ahora, inspection.sede), inspection.startedAt)) {
     return { permitido: true, habilitacionId: null };
   }
   const habilitacion = await habilitacionVigente(inspection.workerId, TipoHabilitacion.RECORREDOR, ahora);
@@ -97,7 +118,7 @@ async function evaluarContinuar(
 
 /** Decide si la inspección puede continuar: iniciada en la ventana abierta o habilitación RECORREDOR vigente. */
 export async function puedeContinuarInspeccion(
-  inspection: { workerId: string; startedAt: Date },
+  inspection: { workerId: string; startedAt: Date; sede?: Sede | null },
   ahora: Date,
 ): Promise<boolean> {
   return (await evaluarContinuar(inspection, ahora)).permitido;
@@ -105,14 +126,15 @@ export async function puedeContinuarInspeccion(
 
 /** Exige ventana abierta o habilitación vigente para iniciar una inspección. */
 export async function exigirHorarioParaIniciar(trabajadorId: string, accion: string, ahora: Date) {
-  if (await puedeIniciarInspeccion(trabajadorId, ahora)) return;
+  const sede = await sedeDelTrabajador(trabajadorId);
+  if (await puedeIniciarInspeccion(trabajadorId, ahora, sede)) return;
   await bloquear({
     userId: trabajadorId,
     entityType: "User",
     entityId: trabajadorId,
     accion,
     motivo: "INICIO",
-    mensaje: MENSAJE_INICIO_FUERA_DE_HORARIO,
+    mensaje: mensajeInicioFueraDeHorario(sede),
   });
 }
 
@@ -122,18 +144,20 @@ export async function exigirHorarioParaIniciar(trabajadorId: string, accion: str
  * se inició: descartarla no agrega datos a la inspección.
  */
 export async function exigirHorarioParaCancelar(
-  inspection: { id: string; workerId: string },
+  inspection: { id: string; workerId: string; sede?: Sede | null },
   accion: string,
   ahora: Date,
 ) {
-  if (await puedeIniciarInspeccion(inspection.workerId, ahora)) return;
+  // Descartar es una acción del trabajador: rige la sede de la inspección (snapshot).
+  const sede = inspection.sede ?? (await sedeDelTrabajador(inspection.workerId));
+  if (await puedeIniciarInspeccion(inspection.workerId, ahora, sede)) return;
   await bloquear({
     userId: inspection.workerId,
     entityType: "Inspection",
     entityId: inspection.id,
     accion,
     motivo: "INICIO",
-    mensaje: MENSAJE_INICIO_FUERA_DE_HORARIO,
+    mensaje: mensajeInicioFueraDeHorario(sede),
   });
 }
 
@@ -143,7 +167,7 @@ export async function exigirHorarioParaCancelar(
  * habilitación solo cuando fue ella la que permitió la acción.
  */
 export async function exigirHorarioParaContinuar(
-  inspection: { id: string; workerId: string; startedAt: Date },
+  inspection: { id: string; workerId: string; startedAt: Date; sede?: Sede | null },
   accion: string,
   ahora: Date,
 ): Promise<{ habilitacionId: string | null }> {
