@@ -69,7 +69,7 @@ export function accionPrincipalTrabajador(
   ultima: InspeccionResumen | null,
   ahora: Date = new Date(),
 ): AccionTrabajador {
-  if (!ultima || !esReutilizable(ultima.startedAt, ahora)) {
+  if (!ultima || !esReutilizable(ultima.startedAt, ahora, ultima.sede)) {
     return ACCION_INICIAR;
   }
 

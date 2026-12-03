@@ -102,7 +102,7 @@ export default async function InspeccionesPage({
 
   // Con una inspección reciente en proceso, iniciar devolvería esa misma
   // (idempotencia de `iniciarInspeccion`): el botón principal es "Continuar".
-  const vigentes = enProceso.filter((inspection) => esReutilizable(inspection.startedAt, ahora));
+  const vigentes = enProceso.filter((inspection) => esReutilizable(inspection.startedAt, ahora, sede));
   const hayEnProcesoVigente = vigentes.length > 0;
   const inspeccionVigente = vigentes.reduce<(typeof vigentes)[number] | null>(
     (reciente, inspection) => (!reciente || inspection.startedAt > reciente.startedAt ? inspection : reciente),

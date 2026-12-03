@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth/config";
+import { prisma } from "@/lib/prisma";
 import { PantallaBloqueoHorario } from "@/app/_components/PantallaBloqueoHorario";
 
 // Destino de `iniciarAction` / `cancelarAction` cuando la regla de horario las
@@ -10,5 +11,7 @@ export default async function FueraDeHorarioPage() {
   if (!session?.user) {
     redirect("/login");
   }
-  return <PantallaBloqueoHorario motivo="INICIO" href="/inspecciones" />;
+  // Las horas que cita el texto dependen de la sede del trabajador.
+  const usuario = await prisma.user.findUnique({ where: { id: session.user.id }, select: { sede: true } });
+  return <PantallaBloqueoHorario motivo="INICIO" sede={usuario?.sede} href="/inspecciones" />;
 }

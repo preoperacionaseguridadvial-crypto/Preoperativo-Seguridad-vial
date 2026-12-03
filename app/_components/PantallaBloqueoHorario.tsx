@@ -1,7 +1,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { IconoReloj } from "@/app/_components/inicio/Iconos";
-import { INDICACION_HABILITACION, TEXTOS_BLOQUEO, type MotivoPantallaBloqueo } from "@/lib/horarios/textos-bloqueo";
+import type { Sede } from "@/generated/prisma/enums";
+import { INDICACION_HABILITACION, textosBloqueo, type MotivoPantallaBloqueo } from "@/lib/horarios/textos-bloqueo";
 
 // Pantalla que reemplaza la pantalla de error genérica de Next cuando la
 // regla de horario (ventanas de inspección o plazo de aprobación) bloquea al
@@ -9,18 +10,21 @@ import { INDICACION_HABILITACION, TEXTOS_BLOQUEO, type MotivoPantallaBloqueo } f
 // servidor y desde `error.tsx`. Tema SST/ESS, pensada para celular.
 export function PantallaBloqueoHorario({
   motivo,
+  sede,
   href,
   etiquetaBoton = "Volver al inicio",
   children,
 }: {
   motivo: MotivoPantallaBloqueo;
+  /** Sede del trabajador: ajusta las horas citadas en el texto de INICIO. */
+  sede?: Sede | null;
   /** Destino del botón principal: el inicio del rol. */
   href: string;
   etiquetaBoton?: string;
   /** Acciones secundarias (p. ej. "Reintentar" en los `error.tsx`). */
   children?: React.ReactNode;
 }) {
-  const { titulo, mensaje } = TEXTOS_BLOQUEO[motivo];
+  const { titulo, mensaje } = textosBloqueo(motivo, sede);
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center gap-6 px-4 py-8 text-center">
       <Image
